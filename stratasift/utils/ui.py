@@ -82,7 +82,7 @@ def print_banner(console: Console) -> None:
 
     for idx, line in enumerate(lines):
         color = layer_colors[idx] if idx < len(layer_colors) else "#FFD700"
-        
+
         if "S T R A T A S I F T" in line:
             styled_text = Text()
             parts = line.split("S T R A T A S I F T")
