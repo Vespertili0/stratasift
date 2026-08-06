@@ -51,7 +51,7 @@ def log_event(message: str) -> None:
 
 
 LOGO_ART_6_LAYER = r"""
-  ░▒▓███████████████████▓▒░       S T R A T A S I F T
+   ░▒▓█████████████████▓▒░       S T R A T A S I F T
       ▀███████████████▀           ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         ▀███████████▀             Multi-Agent Literature
           ▀███████▀               Synthesis & Knowledge Graph
@@ -70,12 +70,12 @@ def print_banner(console: Console) -> None:
 
     # 6-Layer Functional Color Palette
     layer_colors = [
-        "#888888",  # Layer 1: Raw Literature Input (Slate)
-        "#00BFFF",  # Layer 2: Supervisor Triage (Sky Blue)
-        "#9D4EDD",  # Layer 3: Consolidated Specialist (Violet)
-        "#FF6B6B",  # Layer 4: Reflection Review (Crimson)
-        "#06D6A0",  # Layer 5: Supervisor Network (Emerald)
-        "#FFD700",  # Layer 6: Atomic Insight (Gold)
+        "#C2410C",  # Layer 1: Raw Literature Input (Warm Copper)
+        "#EA580C",  # Layer 2: Supervisor Triage (Burnt Orange)
+        "#F97316",  # Layer 3: Consolidated Specialist (Tangerine)
+        "#FB923C",  # Layer 4: Reflection Review (Peach Orange)
+        "#FCD34D",  # Layer 5: Supervisor Network (Warm Amber Light)
+        "#FFD700",  # Layer 6: Atomic Insight (Pure Gold Tip)
     ]
 
     lines = LOGO_ART_6_LAYER.strip("\n").split("\n")

@@ -36,7 +36,7 @@ class AtomicInsight(BaseModel):
     core_insight: str = Field(
         ...,
         min_length=200,
-        max_length=500,
+        max_length=600,
         description="Exactly 2-3 sentences using explicit nouns. No vague pronouns.",
     )
     context_evidence: Any = Field(
@@ -45,7 +45,8 @@ class AtomicInsight(BaseModel):
     )
     related_vectors: list[str] = Field(
         default_factory=list,
-        description="List of Obsidian WikiLinks generated for vault topology.",
+        max_length=4,
+        description="List of Obsidian WikiLinks generated for vault topology. MAX 4 VECTORS.",
     )
     data_points: Dict[str, Any] = Field(
         default_factory=dict,
@@ -69,7 +70,7 @@ class AtomicInsight(BaseModel):
                     flat.append(item)
                 else:
                     flat.append(str(item))
-            return flat
+            return flat[:4]
         return v
 
     @field_validator("context_evidence", mode="before")

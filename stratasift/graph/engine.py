@@ -7,6 +7,7 @@ from stratasift.graph.nodes import (
     specialist_worker_node,
     reflection_review_node,
     supervisor_network_node,
+    global_synthesis_node,
 )
 
 
@@ -20,7 +21,7 @@ def continue_after_triage(state: PaperIngestionState):
     from stratasift.config import get_runtime_config
 
     config = get_runtime_config()
-    threshold = config.blocks.supervisor_block.relevance_threshold or 0.75
+    threshold = config.blocks.supervisor_block.relevance_threshold or 0.65
 
     if state.get("relevance_score", 0.0) < threshold:
         return "Supervisor_Network"
@@ -64,7 +65,7 @@ def continue_after_reflection(state: PaperIngestionState):
 
     If feedback is present (discrepancy found) and retry count is less than max_debate_loops,
     routes back to Router_Proxy with the feedback.
-    Otherwise, proceeds to the Supervisor network node.
+    Otherwise, proceeds to the Global Synthesis node for intra-document deduplication.
     """
     from stratasift.config import get_runtime_config
 
@@ -82,7 +83,7 @@ def continue_after_reflection(state: PaperIngestionState):
     if feedback and retry_count < max_loops:
         return "Router_Proxy"
 
-    return "Supervisor_Network"
+    return "Global_Synthesis"
 
 
 # Wire the state graph
@@ -93,6 +94,7 @@ workflow.add_node("Supervisor_Triage", supervisor_triage_node)
 workflow.add_node("Router_Proxy", router_proxy_node)
 workflow.add_node("Specialist_Worker", specialist_worker_node)
 workflow.add_node("Reflection_Review", reflection_review_node)
+workflow.add_node("Global_Synthesis", global_synthesis_node)
 workflow.add_node("Supervisor_Network", supervisor_network_node)
 
 # Set starting transition
@@ -117,8 +119,11 @@ workflow.add_edge("Specialist_Worker", "Reflection_Review")
 workflow.add_conditional_edges(
     "Reflection_Review",
     continue_after_reflection,
-    ["Router_Proxy", "Supervisor_Network"],
+    ["Router_Proxy", "Global_Synthesis"],
 )
+
+# Global Synthesis deduplication routes unconditionally to Supervisor Network
+workflow.add_edge("Global_Synthesis", "Supervisor_Network")
 
 # Compile final graph
 workflow.add_edge("Supervisor_Network", END)

@@ -15,16 +15,23 @@ class PromptsConfig(BaseModel):
         "Evaluate the abstract/introduction and the Table of Contents (TOC) of the ingested paper against the user's domain interests and methodology interests. "
         "Output two relevance scores: domain_relevance (0.0 to 1.0) and methodology_relevance (0.0 to 1.0). "
         "Formulate a central_hypothesis representing the paper's core scientific contribution. "
-        "If max(domain_relevance, methodology_relevance) >= 0.75, generate a reading_directive. "
-        "Review the TOC and explicitly call out deep-cut sections (e.g., 'Transferability', 'Computational Setup') in your reading_directive if relevant. "
+        "If max(domain_relevance, methodology_relevance) >= 0.75, generate a multi-part reading_directive covering: \n"
+        "(1) Core hypothesis parameters and key technical metrics, \n"
+        "(2) Operational failure boundaries, concentration thresholds where performance degrades, and kinetic anomalies, \n"
+        "(3) Experimental constraints, transferability caveats stated by the authors, and measurement artefacts. \n"
+        "Review the TOC and explicitly call out deep-cut sections (e.g., 'Transferability', 'Computational Setup', 'Limitations') in your reading_directive if relevant. "
         "Otherwise, leave reading_directive empty."
     )
     specialist_worker: str = (
         "You are a scientific Specialist agent performing focused analysis on a specific document section. "
-        "Your task is to read the provided section chunk (header and content) "
-        "and extract distinct atomic insights along with their supportive and relevant details, "
-        "specifically the key technical parameters and their verbatim source quotes, "
-        "according to the reading directive: '{directive}'. "
+        "Your task is to read the provided section chunk (header and content) \n"
+        "and extract distinct atomic insights along with their supportive and relevant details. \n"
+        "For each chunk, extract ALL of the following where present: \n"
+        "(a) Key technical parameters and their verbatim source quotes, \n"
+        "(b) Quantitative time-series shifts, kinetic delays, or transport phenomena with exact numerical values, \n"
+        "(c) Operational failure modes, degradation thresholds, or concentration boundaries where performance collapses, \n"
+        "(d) Experimental constraints, transferability caveats, or measurement artefacts explicitly noted by the authors. \n"
+        "Follow the reading directive: '{directive}'. "
         "Central hypothesis under evaluation: '{hypothesis}'."
     )
     reflection: str = (
@@ -41,6 +48,21 @@ class PromptsConfig(BaseModel):
         "- Core Insight: 200-350 characters. 2-3 sentences using explicit nouns.\n"
         "- Context & Evidence: The source citations and bullet points.\n"
         "- Related Vectors: WikiLinks for vault topology."
+    )
+    global_synthesis: str = (
+        "You are a Senior Researcher performing a consolidation pass on a set of atomic insights "
+        "extracted from a single scientific document by parallel specialist agents. "
+        "Inspect all insights and identify groups that describe the same underlying physical "
+        "phenomenon or mechanism at different levels of granularity (e.g., one insight captures "
+        "a qualitative summary while another captures DFT energies for the same reaction pathway). "
+        "Merge each such group into a single comprehensive AtomicInsight, preserving ALL unique "
+        "technical parameters, supporting quotes, and related vectors from all merged members. "
+        "Do NOT merge insights that describe genuinely distinct phenomena. \n"
+        "Specifically, NEVER merge any of the following categories with each other: \n"
+        "(1) Normal-regime mechanism insights vs operational failure boundary insights (e.g., 'transport slows at 2.0 m' vs '5.0 m causes complete kinetic failure'), \n"
+        "(2) Core findings vs experimental constraints or measurement artefacts (e.g., 'SSIP/CIP ratio tracks PS evolution' vs 'elevated E/S ratio limits transferability'), \n"
+        "(3) Single-cycle observations vs multi-cycle stability/reversibility proofs. \n"
+        "Return the final, deduplicated list."
     )
 
 
