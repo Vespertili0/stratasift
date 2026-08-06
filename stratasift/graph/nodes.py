@@ -15,7 +15,6 @@ from stratasift.graph.state import (
 )
 from stratasift.core.models import AtomicInsight
 from stratasift.utils.file_io import format_insight, generate_insight_id
-from stratasift.utils.embeddings import SimpleEmbeddingFunction
 import datetime
 
 
@@ -901,7 +900,9 @@ def global_synthesis_node(state: PaperIngestionState) -> Dict[str, Any]:
                     "title": ins.title,
                     "core_insight": ins.core_insight,
                     "related_vectors": ins.related_vectors,
-                    "data_points": ins.data_points if hasattr(ins, "data_points") else {},
+                    "data_points": ins.data_points
+                    if hasattr(ins, "data_points")
+                    else {},
                     "source_quotes": (
                         ins.source_quotes if hasattr(ins, "source_quotes") else []
                     ),
@@ -928,9 +929,7 @@ def global_synthesis_node(state: PaperIngestionState) -> Dict[str, Any]:
 
         prompt = [
             SystemMessage(content=system_instruction),
-            HumanMessage(
-                content=f"Atomic Insights to Consolidate:\n{insights_json}"
-            ),
+            HumanMessage(content=f"Atomic Insights to Consolidate:\n{insights_json}"),
         ]
 
         result = invoke_with_fallback(model, prompt, AtomicInsightList)
