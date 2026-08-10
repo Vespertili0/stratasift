@@ -1,9 +1,11 @@
 # StrataSift
 
-[![pytest](https://github.com/Vespertili0/stratasift/actions/workflows/pytest.yml/badge.svg?branch=main)](https://github.com/Vespertili0/stratasift/actions/workflows/pytest.yml)
-[![codecov](https://codecov.io/gh/Vespertili0/stratasift/branch/main/graph/badge.svg)](https://codecov.io/gh/Vespertili0/stratasift)
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit&logoColor=white)](https://github.com/pre-commit/pre-commit)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![pytest](https://github.com/Vespertili0/stratasift/actions/workflows/pytest.yml/badge.svg?branch=main)](https://github.com/Vespertili0/stratasift/actions/workflows/pytest.yml)
+[![codecov](https://codecov.io/gh/Vespertili0/stratasift/branch/main/graph/badge.svg)](https://codecov.io/gh/Vespertili0/stratasift)
+[![LangGraph](https://img.shields.io/badge/LangGraph-1C3C3C?style=flat-square&logo=langchain&logoColor=white)]
+[![LanceDB](https://img.shields.io/badge/LanceDB-000000?style=flat-square&logo=database&logoColor=white)]
 
 StrataSift is a multi-agent text processing and synthesis pipeline built on **LangGraph**. It implements structural markdown parsing, cyclic fact-checking routing, and semantic indexing powered by a local, offline **LanceDB** vector store to capture and save atomic insights directly into an **Obsidian** vault.
 
