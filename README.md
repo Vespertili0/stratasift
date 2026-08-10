@@ -4,6 +4,7 @@
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![pytest](https://github.com/Vespertili0/stratasift/actions/workflows/pytest.yml/badge.svg?branch=main)](https://github.com/Vespertili0/stratasift/actions/workflows/pytest.yml)
 [![codecov](https://codecov.io/gh/Vespertili0/stratasift/branch/main/graph/badge.svg)](https://codecov.io/gh/Vespertili0/stratasift)
+![Ollama](https://img.shields.io/badge/-Ollama-000000?style=flat&logo=ollama&logoColor=white)
 ![LangGraph](https://img.shields.io/badge/LangGraph-1C3C3C?style=flat-square&logo=langchain&logoColor=white)
 ![LanceDB](https://img.shields.io/badge/LanceDB-000000?style=flat-square&logo=database&logoColor=white)
 
