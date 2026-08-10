@@ -8,10 +8,13 @@ from stratasift.utils.ui import stream_supervisor_thought, log_event, AnalysisSp
 from pydantic import BaseModel, Field
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from stratasift.config import get_runtime_config
-from stratasift.graph.state import PaperIngestionState
+from stratasift.graph.state import (
+    PaperIngestionState,
+    SpecialistWorkerState,
+    OverwriteList,
+)
 from stratasift.core.models import AtomicInsight
 from stratasift.utils.file_io import format_insight, generate_insight_id
-from stratasift.utils.embeddings import SimpleEmbeddingFunction, cosine_similarity
 import datetime
 
 
@@ -194,7 +197,19 @@ class MockStructuredModel:
                 )
 
         elif self.schema == AtomicInsightList:
-            if "biomass" in prompt_lower:
+            if "consolidat" in prompt_lower or "global_synthesis" in prompt_lower:
+                # Global Synthesis mock — return a single consolidated insight
+                return AtomicInsightList(
+                    insights=[
+                        AtomicInsight(
+                            title="Sintering LLZO solid-state electrolyte yields high ionic conductivity",
+                            core_insight="Solid-state battery synthesis using LLZO electrolyte. Sintering protocol at 800°C for 6 hours yields a cubic phase with ionic conductivity of 1.2e-4 S/cm and an overall yield of 85%. This achieves optimal performance parameters required for high-energy density storage applications.",
+                            context_evidence="**[Source: success_case_battery.md]**\n* **Aggregated Insight:** Sintering at 800°C; ionic conductivity 1.2e-4 S/cm; yield 85%. [[success_case_battery]]",
+                            related_vectors=["success_case_battery"],
+                        )
+                    ]
+                )
+            elif "biomass" in prompt_lower:
                 return AtomicInsightList(
                     insights=[
                         AtomicInsight(
@@ -352,7 +367,42 @@ def _init_llms():
         specialist_llm = MockLLM("gemma4:31b-cloud")
 
 
+def invoke_with_fallback(model: Any, prompt: Any, schema: Type[BaseModel]) -> BaseModel:
+    """Invokes the structured model and handles markdown-wrapped JSON errors."""
+    try:
+        return model.invoke(prompt)
+    except Exception as e:
+        err_str = str(e)
+        if "Invalid json output:" in err_str:
+            import json
+            import re
+
+            try:
+                json_str = err_str.split("Invalid json output:", 1)[1].strip()
+                match = re.search(r"```(?:json)?\s*(.*?)\s*```", json_str, re.DOTALL)
+                if match:
+                    json_str = match.group(1).strip()
+
+                parsed_json = json.loads(json_str)
+                return schema(**parsed_json)
+            except Exception:
+                pass
+        raise e
+
+
 # --- LangGraph Nodes Implementation ---
+
+
+# Temporary adapter in nodes.py for EPIC-01
+def extract_interim_context(section_chunks: List[Dict[str, str]]) -> str:
+    return "\n\n".join(
+        f"## {chunk['header']}\n{chunk['content']}" for chunk in section_chunks
+    )
+
+
+def router_proxy_node(state: PaperIngestionState) -> Dict[str, Any]:
+    """Pass-through node acting as a proxy for the dynamic Map-Reduce router."""
+    return {}
 
 
 def supervisor_triage_node(state: PaperIngestionState) -> Dict[str, Any]:
@@ -368,7 +418,7 @@ def supervisor_triage_node(state: PaperIngestionState) -> Dict[str, Any]:
 
     source_doc = state["source_doc"]
     abstract = source_doc.abstract_intro
-    conclusions = source_doc.conclusions or ""
+    toc = source_doc.toc
 
     # Build structured profile from config
     domain_interests = config.system.domain_interests
@@ -383,22 +433,21 @@ def supervisor_triage_node(state: PaperIngestionState) -> Dict[str, Any]:
         "- reading_directive: A clear instruction for the specialist node detailing what to extract if max(domain_relevance, methodology_relevance) >= 0.75, otherwise empty"
     )
 
-    # Compose the human message with both abstract and conclusions
+    # Compose the human message with abstract and TOC
     human_content = (
         f"Domain Interests: {', '.join(domain_interests)}\n\n"
         f"Methodology Interests: {', '.join(methodology_interests)}\n\n"
+        f"Table of Contents (TOC): {json.dumps(toc)}\n\n"
         f"Abstract/Introduction:\n{abstract}"
     )
-    if conclusions:
-        human_content += f"\n\nConclusions:\n{conclusions}"
 
     prompt = [
         SystemMessage(content=system_instruction),
         HumanMessage(content=human_content),
     ]
 
-    result = model.invoke(prompt)
-    threshold = config.blocks.supervisor_block.relevance_threshold or 0.75
+    result = invoke_with_fallback(model, prompt, TriageDecision)
+    threshold = config.blocks.supervisor_block.relevance_threshold or 0.65
 
     # Compute effective relevance as max of the two vectors
     effective_relevance = max(result.domain_relevance, result.methodology_relevance)
@@ -477,12 +526,11 @@ def supervisor_triage_node(state: PaperIngestionState) -> Dict[str, Any]:
     }
 
 
-def consolidated_specialist_node(state: PaperIngestionState) -> Dict[str, Any]:
-    """Consolidated specialist node powered by a thinking model.
+def specialist_worker_node(state: SpecialistWorkerState) -> Dict[str, Any]:
+    """Specialist worker node powered by a thinking model.
 
-    Reads the entire paper context (methods + results + conclusions) in a single
-    LLM invocation and extracts multiple distinct atomic insights. Uses the
-    <|think|> token to activate the model's native reasoning pipeline.
+    Reads a specific document chunk in a single LLM invocation and extracts multiple
+    distinct atomic insights. Uses the <|think|> token to activate the model's native reasoning pipeline.
     """
     _init_llms()
     config = get_runtime_config()
@@ -490,17 +538,14 @@ def consolidated_specialist_node(state: PaperIngestionState) -> Dict[str, Any]:
         AtomicInsightList, method="json_schema"
     )
 
-    source_doc = state["source_doc"]
-    methods_text = source_doc.methods or ""
-    results_text = source_doc.results_discussion or ""
-    conclusions_text = source_doc.conclusions or ""
+    chunk = state["chunk"]
     directive = state["reading_directive"]
     hypothesis = state.get("central_hypothesis", "")
     match_type = state.get("match_type", "full")
     feedback = state.get("feedback")
 
-    # Select the consolidated specialist prompt
-    system_instruction = config.prompts.specialist_consolidated
+    # Select the worker specialist prompt
+    system_instruction = config.prompts.specialist_worker
     system_instruction = system_instruction.format(
         directive=directive, hypothesis=hypothesis
     )
@@ -533,7 +578,7 @@ def consolidated_specialist_node(state: PaperIngestionState) -> Dict[str, Any]:
         "The value of 'insights' must be a list of insight objects. "
         "Each insight object must contain the following keys:\n"
         "- title: A single, standalone declarative statement (60-100 characters)\n"
-        "- core_insight: Exactly 2-3 sentences using explicit nouns (200-350 characters, MUST not exceed 350 characters)\n"
+        "- core_insight: Exactly 2-3 sentences using explicit nouns (200-500 characters, MUST not exceed 500 characters)\n"
         "- context_evidence: A single plain-text string with bulleted source citations and evidence "
         "(do NOT return a nested JSON object or dictionary)\n"
         "- related_vectors: A list of Obsidian WikiLinks for vault topology.\n"
@@ -541,6 +586,10 @@ def consolidated_specialist_node(state: PaperIngestionState) -> Dict[str, Any]:
         "- source_quotes: A list of verbatim quotes from the source text that support the insight.\n"
         "\n\nCRITICAL: You must produce AT LEAST ONE atomic insight. "
         "Extract MULTIPLE distinct discoveries as separate insights rather than combining them."
+        "\n\nEXTRACTION PRIORITY: Treat operational failure boundaries, "
+        "quantitative time-lag/delay values, experimental constraints or caveats, "
+        "and measurement artefacts as SEPARATE insights from general mechanism descriptions. "
+        "Do NOT fold failure modes into mechanism summaries."
     )
 
     # Include feedback from reflection retry loop if present
@@ -558,46 +607,38 @@ def consolidated_specialist_node(state: PaperIngestionState) -> Dict[str, Any]:
             f"Correct your output based on this feedback: {feedback_text}"
         )
 
-    # Compose full paper context
-    paper_context_parts = []
-    if methods_text:
-        paper_context_parts.append(f"## Methods\n{methods_text}")
-    if results_text:
-        paper_context_parts.append(f"## Results and Discussion\n{results_text}")
-    if conclusions_text:
-        paper_context_parts.append(f"## Conclusions\n{conclusions_text}")
-    paper_context = "\n\n".join(paper_context_parts)
+    # Compose chunk context
+    chunk_context = (
+        f"## {chunk.get('header', 'Unknown Section')}\n{chunk.get('content', '')}"
+    )
 
     prompt = [
         SystemMessage(content=system_instruction),
-        HumanMessage(
-            content=(
-                f"Source Doc Title: {source_doc.title}\n\n"
-                f"Paper Context:\n{paper_context}"
-            )
-        ),
+        HumanMessage(content=(f"Chunk Context:\n{chunk_context}")),
     ]
 
     # Trace log
     action = "Re-analysing" if feedback_text else "Analysing"
+    chunk_title = chunk.get("header", "Unknown")
 
     spec_insights = None
-    with AnalysisSpinner(f"{action} full paper ({match_type} mode)..."):
+    with AnalysisSpinner(f"{action} chunk: '{chunk_title}' ({match_type} mode)..."):
         for attempt in range(1, 3):
             try:
-                spec_insights = model.invoke(prompt)
+                spec_insights = invoke_with_fallback(model, prompt, AtomicInsightList)
                 if spec_insights and spec_insights.insights:
                     break
                 else:
                     raise ValueError("No insights returned by the model.")
             except Exception as e:
                 log_event(
-                    f"      ⚠️ Attempt {attempt} for consolidated synthesis failed: {str(e)}"
+                    f"      ⚠️ Attempt {attempt} for synthesis of chunk '{chunk_title}' failed: {str(e)}"
                 )
                 if attempt == 2:
-                    raise ValueError(
-                        f"LLM failed to satisfy AtomicInsightList constraints after 2 attempts. Error: {str(e)}"
+                    log_event(
+                        f"      ❌ Chunk '{chunk_title}' failed completely after 2 attempts."
                     )
+                    return {"raw_extractions": [], "atomic_insights": []}
 
     # Build raw_extractions for context DB and reflection cross-reference
     raw_extractions = []
@@ -606,9 +647,13 @@ def consolidated_specialist_node(state: PaperIngestionState) -> Dict[str, Any]:
         for ins in spec_insights.insights:
             raw_extractions.append(
                 {
-                    "specialist_type": "consolidated",
-                    "data_points": {},
-                    "source_quotes": [],
+                    "specialist_type": "worker",
+                    "data_points": ins.data_points
+                    if hasattr(ins, "data_points")
+                    else {},
+                    "source_quotes": ins.source_quotes
+                    if hasattr(ins, "source_quotes")
+                    else [],
                     "title": ins.title,
                     "core_insight": ins.core_insight,
                 }
@@ -707,9 +752,6 @@ def reflection_review_node(state: PaperIngestionState) -> Dict[str, Any]:
     )
 
     source_doc = state["source_doc"]
-    methods_text = source_doc.methods or ""
-    results_text = source_doc.results_discussion or ""
-    conclusions_text = source_doc.conclusions or ""
     atomic_insights = state.get("atomic_insights", [])
     retry_count = state["retry_count"]
 
@@ -738,20 +780,19 @@ def reflection_review_node(state: PaperIngestionState) -> Dict[str, Any]:
         indent=2,
     )
 
+    interim_context = extract_interim_context(source_doc.section_chunks)
     prompt = [
         SystemMessage(content=system_instruction),
         HumanMessage(
             content=(
-                f"Original Methods Text:\n{methods_text}\n\n"
-                f"Original Results Text:\n{results_text}\n\n"
-                f"Original Conclusions Text:\n{conclusions_text}\n\n"
+                f"Original Paper Context:\n{interim_context}\n\n"
                 f"Proposed Atomic Insights:\n{insights_text}\n\n"
                 f"Retry Count: {retry_count}"
             )
         ),
     ]
 
-    result = model.invoke(prompt)
+    result = invoke_with_fallback(model, prompt, ReflectionDecision)
     max_loops = (
         config.blocks.analysis_block.max_debate_loops
         if config.blocks.analysis_block.max_debate_loops is not None
@@ -819,33 +860,135 @@ def reflection_review_node(state: PaperIngestionState) -> Dict[str, Any]:
     except Exception as e:
         click.echo(f"      ⚠️ Failed to write tmp-ContextDB to {db_path}: {e}")
 
-    # Format context_evidence blocks for each atomic insight
-    for ins in atomic_insights:
+    return {
+        "insight_dossier": result.insight_dossier,
+        "atomic_insights": OverwriteList(atomic_insights),
+        "feedback": {"discrepancy": result.feedback} if not result.verified else None,
+    }
+
+
+def global_synthesis_node(state: PaperIngestionState) -> Dict[str, Any]:
+    """Global Synthesis node: intra-document insight deduplication.
+
+    Consolidates overlapping AtomicInsight objects produced by parallel
+    Specialist_Worker nodes into a deduplicated list before passing to the
+    Supervisor_Network for cross-document Vector Snapping.
+    """
+    _init_llms()
+    config = get_runtime_config()
+
+    atomic_insights = state.get("atomic_insights", [])
+    deduplicated = atomic_insights
+
+    if len(atomic_insights) <= 1:
+        # No consolidation required, but we still format below
+        click.echo(
+            "   🔀 Global Synthesis: Single insight detected — skipping consolidation."
+        )
+    else:
+        click.echo(
+            f"   🔀 Global Synthesis: Consolidating {len(atomic_insights)} insight(s)..."
+        )
+
+        model = specialist_llm.with_structured_output(
+            AtomicInsightList, method="json_schema"
+        )
+
+        insights_json = json.dumps(
+            [
+                {
+                    "title": ins.title,
+                    "core_insight": ins.core_insight,
+                    "related_vectors": ins.related_vectors,
+                    "data_points": ins.data_points
+                    if hasattr(ins, "data_points")
+                    else {},
+                    "source_quotes": (
+                        ins.source_quotes if hasattr(ins, "source_quotes") else []
+                    ),
+                    "context_evidence": ins.context_evidence,
+                }
+                for ins in atomic_insights
+            ],
+            indent=2,
+        )
+
+        system_instruction = config.prompts.global_synthesis
+        system_instruction += (
+            "\n\nYou MUST return a JSON object with a single key 'insights'. "
+            "The value of 'insights' must be a list of insight objects. "
+            "Each insight object must contain: title, core_insight, context_evidence, "
+            "related_vectors, data_points, source_quotes.\n"
+            "CRITICAL FIELD CONSTRAINTS:\n"
+            "- title: 30–100 characters. Single standalone declarative statement.\n"
+            "- core_insight: 200–600 characters MAXIMUM. Exactly 2–3 sentences. "
+            "You MUST synthesise a concise summary — do NOT concatenate the source texts. "
+            "Exceeding 600 characters will cause a hard validation error.\n"
+            "- related_vectors: at most 4 WikiLink strings."
+        )
+
+        prompt = [
+            SystemMessage(content=system_instruction),
+            HumanMessage(content=f"Atomic Insights to Consolidate:\n{insights_json}"),
+        ]
+
+        result = invoke_with_fallback(model, prompt, AtomicInsightList)
+        if result and result.insights:
+            deduplicated = result.insights
+
+    feedback_dict = state.get("feedback")
+    if feedback_dict and "discrepancy" in feedback_dict:
+        verified = False
+        feedback_msg = feedback_dict["discrepancy"]
+    else:
+        verified = True
+        feedback_msg = ""
+
+    # Guard: clamp any core_insight that still exceeds the model's max_length=600
+    # by trimming at the last sentence boundary within the limit.
+    for ins in deduplicated:
+        if len(ins.core_insight) > 600:
+            truncated = ins.core_insight[:600]
+            last_stop = max(
+                truncated.rfind("."),
+                truncated.rfind("!"),
+                truncated.rfind("?"),
+            )
+            ins.core_insight = (
+                truncated[: last_stop + 1] if last_stop > 200 else truncated[:600]
+            )
+
+        # Rebuild the formatted context_evidence block for the consolidated insight
         ins.context_evidence = format_source_block(
             source_filename=state.get("source_filename", ""),
             evidence=ins.context_evidence if hasattr(ins, "context_evidence") else "",
             data_points=ins.data_points if hasattr(ins, "data_points") else {},
             source_quotes=ins.source_quotes if hasattr(ins, "source_quotes") else [],
-            verified=result.verified,
-            feedback=result.feedback if not result.verified else "",
+            verified=verified,
+            feedback=feedback_msg,
         )
 
-    return {
-        "insight_dossier": result.insight_dossier,
-        "atomic_insights": atomic_insights,
-        "feedback": {"discrepancy": result.feedback} if not result.verified else None,
-    }
+    if len(atomic_insights) > 1:
+        click.echo(
+            f"   ✅ Global Synthesis: Consolidated to {len(deduplicated)} insight(s) "
+            f"(from {len(atomic_insights)})."
+        )
+
+    # Reset the accumulated list by returning the deduplicated insights wrapped in OverwriteList.
+    # The reduce_atomic_insights reducer in state.py detects OverwriteList and replaces the list
+    # entirely rather than appending to it.
+    return {"atomic_insights": OverwriteList(deduplicated)}
 
 
 def supervisor_network_node(state: PaperIngestionState) -> Dict[str, Any]:
-    """Supervisor network node with in-flight deduplication.
+    """Supervisor network node: cross-document Vector Snapping.
 
-    Compares new insights against an in-memory queue to merge duplicates,
-    then queries local LanceDB for related vault context and determines
-    whether to append to an existing note, contradict it, or create a new note.
+    Receives a deduplicated list of AtomicInsight objects from the
+    Global_Synthesis node, queries local LanceDB for related vault context,
+    and determines whether to append to an existing note or create a new one.
     """
     config = get_runtime_config()
-    threshold = config.blocks.supervisor_block.relevance_threshold or 0.75
+    threshold = config.blocks.supervisor_block.relevance_threshold or 0.65
 
     if state.get("relevance_score", 0.0) < threshold:
         stream_supervisor_thought(
@@ -899,53 +1042,14 @@ def supervisor_network_node(state: PaperIngestionState) -> Dict[str, Any]:
     vault_path = config.system.get_expanded_vault_path()
     librarian = LanceLibrarian(vault_path)
 
-    # In-flight deduplication setup
-    embedding_fn = SimpleEmbeddingFunction()
-    in_flight_notes = list(state.get("in_flight_notes", []))
-
     routing_results = []
     note_contents = {}  # Tracks in-memory markdown content for target notes
     vault_context_titles = []
 
-    relevance_threshold = config.blocks.supervisor_block.relevance_threshold or 0.75
+    relevance_threshold = config.blocks.supervisor_block.relevance_threshold or 0.65
 
     for insight in state.get("atomic_insights", []):
         search_block = insight.search_block
-
-        # In-flight deduplication: check against already-processed insights this run
-        is_duplicate = False
-        insight_vector = embedding_fn([search_block])[0]
-
-        for existing_note in in_flight_notes:
-            existing_vector = existing_note.get("vector", [])
-            if existing_vector:
-                similarity = cosine_similarity(insight_vector, existing_vector)
-                if similarity >= relevance_threshold:
-                    stream_supervisor_thought(
-                        config.blocks.supervisor_block.model,
-                        f"Identified duplicate. Proposing merge into '{existing_note['title']}'.",
-                    )
-                    # Merge context_evidence into the existing note
-                    existing_note["merged_evidence"] = (
-                        existing_note.get("merged_evidence", "")
-                        + "\n\n"
-                        + insight.context_evidence
-                    )
-                    is_duplicate = True
-                    break
-
-        if is_duplicate:
-            continue
-
-        # Track this insight in the in-flight queue
-        in_flight_notes.append(
-            {
-                "title": insight.title,
-                "search_block": search_block,
-                "vector": insight_vector,
-                "merged_evidence": "",
-            }
-        )
 
         matches = librarian.search_vault(search_block, n_results=3)
         similarity = matches[0].get("similarity", 1.0) if matches else 0.0
@@ -1043,5 +1147,4 @@ def supervisor_network_node(state: PaperIngestionState) -> Dict[str, Any]:
         "vault_context": vault_context_titles,
         "final_markdown": final_markdown,
         "routing_results": routing_results,
-        "in_flight_notes": in_flight_notes,
     }

@@ -1,9 +1,9 @@
 from pydantic import BaseModel, Field, field_validator
-from typing import Dict, Any, Optional
+from typing import Dict, Any, List
 
 
 class SanitisedLiterature(BaseModel):
-    """Pydantic model representing sanitised scientific literature text sections."""
+    """Pydantic model representing dynamic, heading-aware scientific literature."""
 
     title: str = Field(
         description="The primary title extracted from frontmatter or the top H1 tag."
@@ -12,18 +12,15 @@ class SanitisedLiterature(BaseModel):
         default_factory=dict, description="Extracted frontmatter data keys."
     )
     abstract_intro: str = Field(
-        description="The aggregated abstract, summary, or introduction text segment."
+        description="The extracted abstract, summary, or top-level introduction section."
     )
-    methods: Optional[str] = Field(
-        None,
-        description="The isolated chemical processing or synthesis methodology section.",
+    toc: List[str] = Field(
+        default_factory=list,
+        description="Dynamic Table of Contents mapping `#` and `##` structural headings.",
     )
-    results_discussion: Optional[str] = Field(
-        None, description="The recorded data results, tables, and narrative metrics."
-    )
-    conclusions: Optional[str] = Field(
-        None,
-        description="The conclusion, outlook, or summary and outlook section.",
+    section_chunks: List[Dict[str, str]] = Field(
+        default_factory=list,
+        description="List of logical content blocks, e.g., [{'header': 'Methods / Protocols', 'content': '...'}]",
     )
 
 
@@ -39,7 +36,7 @@ class AtomicInsight(BaseModel):
     core_insight: str = Field(
         ...,
         min_length=200,
-        max_length=500,
+        max_length=600,
         description="Exactly 2-3 sentences using explicit nouns. No vague pronouns.",
     )
     context_evidence: Any = Field(
@@ -48,7 +45,8 @@ class AtomicInsight(BaseModel):
     )
     related_vectors: list[str] = Field(
         default_factory=list,
-        description="List of Obsidian WikiLinks generated for vault topology.",
+        max_length=4,
+        description="List of Obsidian WikiLinks generated for vault topology. MAX 4 VECTORS.",
     )
     data_points: Dict[str, Any] = Field(
         default_factory=dict,
@@ -72,7 +70,7 @@ class AtomicInsight(BaseModel):
                     flat.append(item)
                 else:
                     flat.append(str(item))
-            return flat
+            return flat[:4]
         return v
 
     @field_validator("context_evidence", mode="before")

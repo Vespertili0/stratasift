@@ -5,6 +5,7 @@ from stratasift.config import load_config
 from stratasift.utils.ollamahealth import check_ollama_cloud_health
 from stratasift.core.parser import parse_markdown_file
 from stratasift.core.lifecycle import quarantine_file
+from stratasift.utils.ui import print_banner, tui_console
 
 
 @click.group()
@@ -92,6 +93,7 @@ def check() -> None:
 )
 def ingest(directory_path: Path) -> None:
     """Scan and process raw Markdown clips in a directory."""
+    print_banner(tui_console.console)
     click.echo("📥 [Ingestion Run] Scanning target folder...")
 
     try:
@@ -132,12 +134,10 @@ def ingest(directory_path: Path) -> None:
             )
 
             mapped_states = ["Abstract"]
-            if sanitised_lit.methods:
-                mapped_states.append("Methods")
-            if sanitised_lit.results_discussion:
-                mapped_states.append("Results")
-            if sanitised_lit.conclusions:
-                mapped_states.append("Conclusions")
+            for chunk in getattr(sanitised_lit, "section_chunks", []):
+                header = chunk.get("header")
+                if header:
+                    mapped_states.append(header)
 
             click.echo(
                 f"   ✅ Structural segmentation complete (Mapped: {', '.join(mapped_states)})."
